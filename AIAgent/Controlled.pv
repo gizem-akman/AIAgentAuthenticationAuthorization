@@ -1,0 +1,383 @@
+(* 
+3 parties:      UE (User Equipment) 
+                MNO (Mobile Network Operator)
+                AF (Application Function)
+
+In the beginning, each party has the following:
+UE: SUPI, K, ID_MNO
+MNO: SUPI, K, ID_MNO, ID_AF
+AF: ID_AF, ID_MNO
+
+Step 1(!): UE and MNO run AKA (Authentication and Key Agreement). 
+        As the result of AKA, UE and MNO share a key K, using SUPI.
+Step 2: UE and MNO derive K_AKMA and A-KID from K. 
+        (Originally, K_AKMA is derived from K_AUSF, which is also derived from K.)
+Step 3: UE derives K_AF from K_AKMA.
+Step 4: UE sends session establishment request (A-KID) to AF.
+Step 5: AF sends A-KID and ID_AF to MNO.
+Step 6: MNO derives K_AF from K_AKMA.
+Step 7: MNO sends SUPI/GPSI, K_AF, and expiration time of K_AF to AF.
+Step 8: AF sends session establishment response to UE.
+
+To be defined in protocol: A-KID, K_AKMA, K_AF
+
+Threat Model: Dolev-Yao
+*)
+
+(*types*)
+type key. 
+type host.
+type coins.
+
+(*channels*)
+free chUEMNO: channel. (*Channel between UE and MNO. Secure connection is established with the key result of AKA.*)
+free chUEAI: channel. (*Channel between UE and AI.*)
+free chMNOAF: channel. (*Channel between MNO and AF. Secure connection (TLS) is mandatory [TS 33.501] *)
+free chAIAF: channel. (*Channel between AI and AF. Unsecure connection.*)
+
+
+
+(*database*)
+table database(bitstring,bitstring,key). (*The database of MNO, where MNO keeps AKID, SUPI, and K_AKMA of the user*)
+
+(*functions*)
+fun fATID(bitstring,key):bitstring. (*A-TID derivation. Inputs: K, SUPI*)
+fun fAKID(bitstring):bitstring. (*A-KID derivation. Inputs: (A-TID,ID_MNO)*) 
+reduc forall m:bitstring,n:bitstring; fIDHN(fAKID((m,n)))=n. (*ID_MNO extraction. Input: A-KID*)
+fun fKAKMA(bitstring,key):key. (*K_AKMA derivation. Inputs: K, SUPI*)
+fun fKAF(bitstring,key):key. (*K_AF derivation. Inputs: K_AKMA, ID_AF*)
+fun fexp(key):bitstring. (*expiration time definition for K_AF. Input: K_AF*)
+(* fun senc(bitstring,key):bitstring. symmetric key encryption of the bitstring with another bitstrings. *)
+(* reduc forall x:bitstring, y:key; sdec(senc(x,y),y)=x. symmetric key decryption of the bitstring with another bitstrings. *)
+(* fun senckey(bitstring,key):bitstring. (*symmetric key encryption of the bitstring with a key.*)
+reduc forall x:bitstring, y:key; sdeckey(senckey(x,y),y)=x. symmetric key decryption of the bitstring with a key. *)
+
+fun fATIDAI(bitstring,bitstring):bitstring.(*ATID_A derivation: Inputs:A-TID,ID_AI*)
+fun fKAKMAAI(key,bitstring):key. (*K_AKMA derivation. Inputs: K_AKMA, ID_AI*)
+fun HMAC(bitstring,key):bitstring.
+
+(*AEAD*) (*Encrypt-then-mac*)
+fun internal_senc(bitstring,key,coins):bitstring.
+reduc forall m:bitstring,k:key,r:coins; sdec(internal_senc(m,k,r),k)=m.
+letfun senc(m:bitstring,k:key)=new r:coins; internal_senc(m,k,r).
+
+
+free Success:bitstring.
+
+   set preciseActions = true.
+
+(*events*)
+
+(*UE*)
+        event UEhasKAKMA(host,key).
+        event UEhasAKID(host,bitstring).
+        event UEstart(host,host,bitstring).
+        event UEhasAIAKMA(host,host,bitstring,key).
+        event UEfinish(host,host,key).
+        event UEfinish2(host,host,bitstring,bitstring).
+
+(*AI*)
+        event AIstart(host,host,bitstring,bitstring).
+        event AIreceiveCred(host,host,bitstring,key).
+
+        event AIhasKAF(host,key).
+        event AIsendReqAF(host,host,bitstring).
+        event AIgotAFresp(host,host,bitstring).
+        event AIconfirmAF(host,host,key).
+        event AIsendConfirm(host,host,bitstring).
+        event AIgotAFconf(host,host,bitstring).
+        event AIfinish(host,host,key).
+
+(*MNO*)
+        event MNOhasKAKMA(host,key).
+        event MNOhasAKID(host,bitstring).
+        event MNOhasKAF(host,key).
+        event MNOhasAIAKMA(host,host,bitstring,key).
+        event MNOstart(host,host,bitstring).
+        event MNOsendKAF(host,host,key).
+        event MNOfinish(host,host,host,key).
+
+(*AF*)
+        event AFstart(host,host,bitstring).
+        event AFsendReqMNO(host,host,bitstring).
+        event AFreceiveRespMNO(host,host,bitstring).
+        event AFhasKAF(host,host,key).
+        event AFsendSuccess(host,host,bitstring).
+        event AFreceiveSuccess(host,host,bitstring).
+        event AFfinish(host,host,key).
+
+
+(*Reachability*)
+
+(*UE*)
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (UEhasKAKMA(hUE,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (UEhasAKID(hUE,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (UEstart(hUE,hAI,x)).
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring,y:key; event (UEhasAIAKMA(hUE,hAI,x,y)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (UEfinish(hUE,hAI,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring,y:bitstring; event (UEfinish2(hUE,hAI,x,y)).
+
+(*AI*)
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring,y:bitstring; event (AIstart(hAI,hUE,x,y)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key,y:bitstring; event (AIreceiveCred(hAI,hUE,y,x)).
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (AIhasKAF(hAI,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AIsendReqAF(hAI,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AIgotAFresp(hAI,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (AIconfirmAF(hAI,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AIsendConfirm(hAI,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AIgotAFconf(hAI,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (AIfinish(hAI,hAF,x)).
+
+(*MNO*)
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (MNOhasKAKMA(hMNO,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (MNOhasAKID(hMNO,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (MNOhasKAF(hMNO,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key,y:bitstring; event (MNOhasAIAKMA(hMNO,hAI,y,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (MNOstart(hMNO,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (MNOsendKAF(hMNO,hAF,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (MNOfinish(hMNO,hUE,hAF,x)).
+
+(*AF*)
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AFstart(hAF,hAI,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AFsendReqMNO(hAF,hMNO,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AFreceiveRespMNO(hAF,hMNO,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (AFhasKAF(hAF,hAI,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AFsendSuccess(hAF,hAI,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring; event (AFreceiveSuccess(hAF,hAI,x)).
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (AFfinish(hAF,hAI,x)).
+
+
+(*Secrecy*)
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (AFfinish(hAF,hAI,x)) && attacker(x)==>false. (*K_AF*)
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (UEhasKAKMA(hUE,x)) && attacker(x)==>false. (*K_AKMA*)
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key; event (UEfinish(hUE,hAI,x)) && attacker(x)==>false. (*K_AKMA^*)
+
+
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring, y:bitstring; 
+event (UEfinish2(hUE,hAI,x,y))==>event (AIstart(hAI,hUE,x,y)). 
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key, y:bitstring; 
+event (AIreceiveCred(hAI,hUE,y,x))==>event (UEfinish(hUE,hAI,x)).
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:bitstring, y:bitstring; 
+inj-event (UEfinish2(hUE,hAI,x,y))==>inj-event (AIstart(hAI,hUE,x,y)). 
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key, y:bitstring; 
+inj-event (AIreceiveCred(hAI,hUE,y,x))==>inj-event (UEfinish(hUE,hAI,x)).
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key, y:bitstring; 
+event (MNOfinish(hMNO,hUE,hAF,x))==>event (AFsendReqMNO(hAF,hMNO,y)). 
+
+query hUE:host, hMNO:host, hAF:host, hAI:host, x:key, y:bitstring; 
+inj-event (MNOfinish(hMNO,hUE,hAF,x))==>inj-event (AFsendReqMNO(hAF,hMNO,y)). 
+
+query hAF:host, hAI:host, hMNO:host, hUE:host, x:key;
+inj-event(AFfinish(hAF,hAI,x)) ==> inj-event(MNOfinish(hMNO,hUE,hAF,x)).
+
+query hAF:host, hAI:host, x:key;
+inj-event(AFfinish(hAF,hAI,x)) ==> inj-event(AIconfirmAF(hAI,hAF,x)).
+query hAF:host, hAI:host, x:key;
+inj-event(AIfinish(hAI,hAF,x)) ==> inj-event(AFfinish(hAF,hAI,x)).
+
+
+
+
+
+(*---------------------------------------------------------------------------*)
+
+(*The processes in the Protocol*)
+
+(*UE*)
+let pUE(UE:host,AI:host,MNO:host,K:key,SUPI:bitstring,ID_MNO:bitstring,ID_AI:bitstring,K_UEMNO:key,K_UEAI:key)= 
+
+(****)
+        (*Registers AI Agent with MNO*)
+        out(chUEMNO,(senc((UE,SUPI,AI,ID_AI),K_UEMNO)));
+
+(*2*)
+        let K_AKMA=fKAKMA(SUPI,K) in
+        event UEhasKAKMA(UE,K_AKMA);
+
+        let ATID=fATID(SUPI,K) in
+        let AKID=fAKID((ATID,ID_MNO)) in
+        event UEhasAKID(UE,AKID);
+
+(*6*)
+        in(chUEAI,(=AI,msg1:bitstring));
+        event UEstart(UE,AI,ID_AI);
+
+        let (=AI,=ID_AI,ID_AF:bitstring,nUE:bitstring)=sdec(msg1,K_UEAI) in
+
+(*7-8*)        
+        let ATID_A=fATIDAI(ATID,ID_AI) in
+        let AKID_A=fAKID((ATID_A,ID_MNO)) in
+        let K_AKMA_A=fKAKMAAI(K_AKMA,ID_AI) in
+        event UEhasAIAKMA(UE,AI,AKID_A,K_AKMA_A);
+
+(*9*)
+        event UEfinish(UE,AI,K_AKMA_A);
+        event UEfinish2(UE,AI,ID_AI,nUE);
+        out(chUEAI,(UE,senc((UE,AKID_A,K_AKMA_A,nUE),K_UEAI))).
+
+
+
+
+
+(*AI Agent*)
+     let pAI(AI:host,UE:host,AF:host,ID_AI:bitstring,ID_AF:bitstring,K_UEAI:key)=
+
+(*6*)
+new nUE:bitstring;
+        event AIstart(AI,UE,ID_AI,nUE);
+        out(chUEAI,(AI,senc((AI,ID_AI,ID_AF,nUE),K_UEAI)));
+
+(*9*)
+        in(chUEAI,(=UE,msg1:bitstring));
+
+        let (=UE,AKID_A:bitstring,K_AKMA_A:key,=nUE)=sdec(msg1,K_UEAI) in
+        event AIreceiveCred(AI,UE,AKID_A,K_AKMA_A);
+
+(*10*)
+        let K_AF_A=fKAF(ID_AF,K_AKMA_A) in
+        event AIhasKAF(AI,K_AF_A);
+        let expKAF=fexp(K_AF_A) in
+
+(*11*)
+        event AIsendReqAF(AI,AF,AKID_A);
+        out(chAIAF,(AI,AKID_A));
+
+(*16*)
+        in(chAIAF,(=AF,=Success,nonce:bitstring));
+        event AIgotAFresp(AI,AF,Success);
+
+        event AIconfirmAF(AI,AF,K_AF_A);
+        new nonceai:bitstring;
+        let messageSuccessResp=HMAC((AI,AF,ID_AF,Success,nonce,nonceai),K_AF_A) in
+
+
+(*17*)
+        event AIsendConfirm(AI,AF,messageSuccessResp);
+        out(chAIAF,(AI,messageSuccessResp));
+
+(*18*)
+        in(chAIAF,(=AF,AFkeyconf:bitstring));
+        event AIgotAFconf(AI,AF,AFkeyconf);
+
+        if AFkeyconf=HMAC((AF,AI,nonce,nonceai),K_AF_A) then
+        event AIfinish(AI,AF,K_AF_A).
+
+(*MNO*)
+let pMNO(MNO:host,UE:host,AF:host,SUPI:bitstring,K:key,ID_MNO:bitstring,ID_AF:bitstring,K_MNOAF:key,K_UEMNO:key)= 
+(****)
+        in(chUEMNO,m1:bitstring);
+        let (=UE,=SUPI,AI:host,ID_AI:bitstring)=sdec(m1,K_UEMNO) in
+
+(*2*)
+        let K_AKMA=fKAKMA(SUPI,K) in
+        event MNOhasKAKMA(MNO,K_AKMA);
+
+        let ATID=fATID(SUPI,K) in
+        let AKID_U=fAKID((ATID,ID_MNO)) in
+        event MNOhasAKID(MNO,AKID_U);
+
+(*3-5*)
+        let ATID_A=fATIDAI(ATID,ID_AI) in
+        let AKID_A=fAKID((ATID_A,ID_MNO)) in
+        let K_AKMA_A=fKAKMAAI(K_AKMA,ID_AI) in
+        event MNOhasAIAKMA(MNO,AI,AKID_A,K_AKMA_A);
+
+
+
+(*12*)
+        in(chMNOAF,(=AF,msgAF:bitstring));
+        event MNOstart(MNO,AF,msgAF);
+
+
+(*13*)
+        let (AKIDrec:bitstring,=ID_AF,=AF,n:bitstring)=sdec(msgAF,K_MNOAF) in
+        if AKIDrec=AKID_A then 
+
+(*14*)
+        let K_AF_A=fKAF(ID_AF,K_AKMA_A) in
+        event MNOhasKAF(MNO,K_AF_A);
+        let expKAF=fexp(K_AF_A) in
+
+(*15*)
+        event MNOsendKAF(MNO,AF,K_AF_A); 
+        event MNOfinish(MNO,UE,AF,K_AF_A);
+        let msgMNO=senc((K_AF_A,expKAF,SUPI,n),K_MNOAF) in
+        out(chMNOAF,(MNO,msgMNO)).
+
+
+(*AF*)
+let pAF(AF:host,MNO:host,ID_AF:bitstring,ID_MNO:bitstring,K_MNOAF:key)=
+
+(*11*)
+        in(chAIAF,(AI:host,AKID:bitstring));
+        event AFstart(AF,AI,AKID);
+  
+        let idHN=fIDHN(AKID) in
+        if idHN=ID_MNO then
+                new n:bitstring;
+
+(*12*)
+        event AFsendReqMNO(AF,MNO,AKID);
+        out(chMNOAF,(AF,senc((AKID,ID_AF,AF,n),K_MNOAF)));
+
+
+(*15*)
+        in(chMNOAF,(=MNO,msgMNO:bitstring));
+        event AFreceiveRespMNO(AF,MNO,msgMNO);
+
+        let (K_AF:key,expKAF:bitstring,SUPI:bitstring,=n)=sdec(msgMNO,K_MNOAF) in
+        event AFhasKAF(AF,AI,K_AF);
+
+(*16*)
+        new nonce:bitstring;
+
+        event AFsendSuccess(AF,AI,Success);
+        out(chAIAF,(AF,Success,nonce));
+
+
+(*17*)
+        in(chAIAF,(=AI,messageSuccessResp:bitstring,nonceai:bitstring));
+        event AFreceiveSuccess(AF,AI,messageSuccessResp);
+        
+        if HMAC((AI,AF,ID_AF,Success,nonce,nonceai),K_AF)=messageSuccessResp then
+
+        let messageKeyConf=HMAC((AF,AI,nonce,nonceai),K_AF) in
+
+(*18*)
+        event AFfinish(AF,AI,K_AF);
+        out(chAIAF,(AF,messageKeyConf)).
+
+
+(*main process*)
+process
+
+     !(
+     new MNO:host;
+     new UE:host;
+     new AF:host;
+     new AI:host;
+
+     new ID_MNO:bitstring;
+     new ID_AF:bitstring;
+     new ID_AI:bitstring;
+
+     new K_MNOAF:key; (*secure the communication between MNO and AF to imitate TLS*)
+     new K_UEMNO:key; (*secure the communication between UE and MNO to imitate TLS*)
+     new K_UEAI:key; (*secure the communication between UE and MNO to imitate TLS*)
+
+
+     new SUPI:bitstring;
+     new K:key;
+
+     (!pUE(UE,AI,MNO,K,SUPI,ID_MNO,ID_AI,K_UEMNO,K_UEAI) 
+     | !pAI(AI,UE,AF,ID_AI,ID_AF,K_UEAI)
+     | !pMNO(MNO,UE,AF,SUPI,K,ID_MNO,ID_AF,K_MNOAF,K_UEMNO) 
+     | !pAF(AF,MNO,ID_AF,ID_MNO,K_MNOAF)) )
